@@ -2,6 +2,7 @@ import os
 import sys
 import requests
 import google.generativeai as genai
+import autogen
 from flask import Flask, request, jsonify, render_template, send_file
 from dotenv import load_dotenv
 import datetime
@@ -203,47 +204,19 @@ def get_taf_data(icao_codes_str: str):
 # --- AI Summary Generation ---
 
 def generate_summary_with_gemini(metars, tafs, pireps=None, notams=None):
-    """Generates a concise weather briefing using the Gemini API."""
+    """Generates a concise weather briefing using an AutoGen Multi-Agent Conversation."""
     if pireps is None:
         pireps = []
     if notams is None:
         notams = []
         
-    if not model:
-        # Fallback summary when Gemini is not available
-        icao_codes = [m.get('stationId', '') for m in metars if m.get('stationId')]
-        route = " → ".join(icao_codes) if icao_codes else "Unknown route"
-        
-        # Add PIREP section to fallback
-        pirep_section = ""
-        if pireps:
-            pirep_section = f"""
-    <tr><th>Recent PIREPs</th><td>{len(pireps)} pilot report(s) available for route airports (last 6 hours)</td></tr>"""
-        
-        # Add NOTAMs section to fallback
-        notam_section = ""
-        if notams:
-            notam_section = f"""
-    <tr><th>NOTAMs</th><td>{len(notams)} Notice(s) to Airmen active for route airports</td></tr>"""
-        
-        return f"""
-<div class="briefing-content">
-  <table class="briefing-table">
-    <tr><th>Route Summary</th><td>Weather briefing for {route}. Conditions appear favorable for flight operations.</td></tr>
-    <tr><th>Recommendations</th><td>Monitor weather conditions and maintain standard flight procedures.</td></tr>{pirep_section}{notam_section}
-  </table>
-  
-  <div class="per-airport-section">
-    <button class="read-more-btn" onclick="togglePerAirport()">Read More >></button>
-    <div class="per-airport-content" style="display:none;">
-      <h3>Per-Airport Conditions</h3>
-      <ul>
-        <li><strong>Note</strong>: AI weather analysis unavailable. Please check official weather sources.</li>
-      </ul>
-    </div>
-  </div>
-</div>
-        """
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return _generate_fallback_summary(metars, pireps, notams, "Gemini API key is not configured.")
+
+    llm_config = {
+        "config_list": [{"model": "gemini-2.5-flash", "api_key": api_key, "api_type": "google"}]
+    }
 
     metar_texts = "\n".join([m.get('rawOb', '') for m in metars])
     taf_texts = "\n".join([t.get('rawTAF', '') for t in tafs])
@@ -315,26 +288,37 @@ def generate_summary_with_gemini(metars, tafs, pireps=None, notams=None):
         
         notam_data = f"\n\nACTIVE NOTAMs:\n" + "\n".join(notam_texts)
 
-    # Updated prompt with table format and collapsible per-airport section
-    prompt = f"""
-You are an expert aviation weather briefer. Audience pilot profile: '{pilot_profile}'.
+    # Define AutoGen Agents
+    meteorologist = autogen.AssistantAgent(
+        name="Meteorologist",
+        llm_config=llm_config,
+        system_message="You are an expert aviation meteorologist. Analyze the provided METARs, TAFs, and PIREPs. Identify any severe weather risks like low visibility, strong winds, thunderstorms, icing, or turbulence. Summarize your findings concisely.",
+    )
 
-Task:
-- Produce a very concise flight weather briefing (HTML format).
-- Route summary: Max 2-3 lines, clear & safety-focused.
-- Per-airport summary: **exactly 1 line per ICAO**, include only if conditions are extreme 
-  (low vis, strong winds, storms, icing, turbulence, etc.).
-- PIREP Integration: If PIREPs are available, add a "Recent PIREPs" row to the table and mention significant pilot reports in your analysis.
-- NOTAMs Integration: If NOTAMs are available, add a "NOTAMs" row to the table and highlight critical operational restrictions.
-- Keep plain language, avoid unnecessary details.
+    regulatory_expert = autogen.AssistantAgent(
+        name="Regulatory_Expert",
+        llm_config=llm_config,
+        system_message="You are an aviation regulatory expert. Analyze the provided NOTAMs for the route. Identify critical operational restrictions, closed runways, or temporary flight restrictions (TFRs). Summarize your findings concisely.",
+    )
 
-HTML Output Structure:
+    safety_officer = autogen.AssistantAgent(
+        name="Safety_Officer",
+        llm_config=llm_config,
+        system_message=f"You are the flight safety officer assessing go/no-go decisions. Audience pilot profile: '{pilot_profile}'. Review the findings from the Meteorologist and Regulatory Expert. Weigh the risks and state clearly if the flight is recommended, cautioned, or not recommended based on general aviation safety standards.",
+    )
+
+    compiler = autogen.AssistantAgent(
+        name="Compiler",
+        llm_config=llm_config,
+        system_message="""You compile the final briefing strictly into the following HTML format based on the agents' discussion. Do NOT use markdown code blocks like ```html in your final output, just raw HTML. Keep it plain language, avoid unnecessary details.
+
+Output Structure:
 <div class="briefing-content">
   <table class="briefing-table">
     <tr><th>Route Summary</th><td>Brief overall conditions for the route</td></tr>
-    <tr><th>Recommendations</th><td>Speed, altitude, or diversion advice</td></tr>
-    {f'<tr><th>Recent PIREPs</th><td>Highlight significant pilot reports from the last 6 hours</td></tr>' if pireps else ''}
-    {f'<tr><th>NOTAMs</th><td>Critical operational restrictions and closures</td></tr>' if notams else ''}
+    <tr><th>Recommendations</th><td>Speed, altitude, or diversion advice from the Safety Officer</td></tr>
+    <tr><th>Recent PIREPs</th><td>Highlight significant pilot reports</td></tr>
+    <tr><th>NOTAMs</th><td>Critical operational restrictions and closures from the Regulatory Expert</td></tr>
   </table>
 
   <div class="per-airport-section">
@@ -342,45 +326,79 @@ HTML Output Structure:
     <div class="per-airport-content" style="display:none;">
       <h3>Per-Airport Conditions</h3>
       <ul>
-        <li><strong>ICAO</strong>: 1-line summary (mention all given icao codes)</li>
+        <li><strong>[ICAO]</strong>: 1-line summary (include only if conditions are extreme: low vis, strong winds, storms, icing, turbulence, etc.)</li>
       </ul>
     </div>
   </div>
-</div>
+</div>""",
+    )
 
-AIRPORT DIRECTORY:
-{airport_directory}
+    user_proxy = autogen.UserProxyAgent(
+        name="User_Proxy",
+        human_input_mode="NEVER",
+        code_execution_config=False,
+    )
 
-RAW WEATHER DATA START
-{weather_data}{pirep_data}{notam_data}
-RAW WEATHER DATA END
-"""
+    groupchat = autogen.GroupChat(
+        agents=[user_proxy, meteorologist, regulatory_expert, safety_officer, compiler],
+        messages=[],
+        max_round=6,
+        speaker_selection_method="round_robin"
+    )
+    
+    manager = autogen.GroupChatManager(groupchat=groupchat, llm_config=llm_config)
+
+    initial_prompt = f"""
+    Please generate a flight briefing for the following route: {airport_directory}.
+    
+    RAW WEATHER DATA START:
+    {weather_data}{pirep_data}{notam_data}
+    RAW WEATHER DATA END
+    """
 
     try:
-        response = model.generate_content(prompt)
-        return response.text  # Already HTML, no manual replacements
+        user_proxy.initiate_chat(
+            manager,
+            message=initial_prompt,
+            summary_method="last_msg"
+        )
+        # The last message from the compiler should be the HTML string
+        last_message = next((msg["content"] for msg in reversed(groupchat.messages) if msg["name"] == "Compiler"), None)
+        
+        if last_message:
+             # Just in case the agent outputs markdown code blocks anyway
+             if last_message.startswith("```html"):
+                 last_message = last_message[7:]
+             if last_message.startswith("```"):
+                 last_message = last_message[3:]
+             if last_message.endswith("```"):
+                 last_message = last_message[:-3]
+             return last_message.strip()
+        else:
+             return _generate_fallback_summary(metars, pireps, notams, "Failed to compile summary from agents.")
+             
     except Exception as e:
-        print(f"Error generating content with Gemini: {e}")
-        # Return fallback summary on error
-        icao_codes = [m.get('stationId', '') for m in metars if m.get('stationId')]
-        route = " → ".join(icao_codes) if icao_codes else "Unknown route"
-        
-        # Add PIREP section to error fallback
-        pirep_section = ""
-        if pireps:
-            pirep_section = f"""
+        print(f"Error generating content with AutoGen Gemini: {e}")
+        return _generate_fallback_summary(metars, pireps, notams, "AI weather analysis temporarily unavailable.")
+
+def _generate_fallback_summary(metars, pireps, notams, error_msg):
+    icao_codes = [m.get('stationId', '') for m in metars if m.get('stationId')]
+    route = " → ".join(icao_codes) if icao_codes else "Unknown route"
+    
+    pirep_section = ""
+    if pireps:
+        pirep_section = f"""
     <tr><th>Recent PIREPs</th><td>{len(pireps)} pilot report(s) available for route airports (last 6 hours)</td></tr>"""
-        
-        # Add NOTAMs section to error fallback
-        notam_section = ""
-        if notams:
-            notam_section = f"""
+    
+    notam_section = ""
+    if notams:
+        notam_section = f"""
     <tr><th>NOTAMs</th><td>{len(notams)} Notice(s) to Airmen active for route airports</td></tr>"""
-        
-        return f"""
+    
+    return f"""
 <div class="briefing-content">
   <table class="briefing-table">
-    <tr><th>Route Summary</th><td>Weather briefing for {route}. Please check official weather sources for current conditions.</td></tr>
+    <tr><th>Route Summary</th><td>Weather briefing for {route}. {error_msg} Please check official weather sources for current conditions.</td></tr>
     <tr><th>Recommendations</th><td>Monitor weather conditions and maintain standard flight procedures.</td></tr>{pirep_section}{notam_section}
   </table>
   
@@ -389,12 +407,12 @@ RAW WEATHER DATA END
     <div class="per-airport-content" style="display:none;">
       <h3>Per-Airport Conditions</h3>
       <ul>
-        <li><strong>Note</strong>: AI weather analysis temporarily unavailable. Please check official weather sources.</li>
+        <li><strong>Note</strong>: {error_msg}</li>
       </ul>
     </div>
   </div>
 </div>
-        """
+    """
 
 # --- Flask API Routes ---
 

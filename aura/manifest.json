@@ -1,0 +1,18 @@
+{
+  "dependencies": [],
+  "content_type": "UI_PANEL",
+  "title": "ApacheAI Flight Briefing",
+  "creator": "ApacheAI",
+  "package_version": "1.0.0",
+  "minimum_game_version": "1.33.0",
+  "release_notes": {
+    "neutral": {
+      "LastUpdate": "",
+      "OlderHistory": ""
+    }
+  },
+  "panel_id": "ApacheAIBriefingPanel",
+  "type": "InGamePanel",
+  "name": "ApacheAI",
+  "icon": "icon.png"
+}
