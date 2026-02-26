@@ -1,7 +1,5 @@
 import os
-import sys
 import requests
-import google.generativeai as genai
 import autogen
 from flask import Flask, request, jsonify, render_template, send_file
 from dotenv import load_dotenv
@@ -166,16 +164,8 @@ app = Flask(
 )
 
 # Add templates directory for PDF generation
-app.jinja_loader.searchpath.append(os.path.join(os.path.dirname(__file__), 'templates'))
-
-# Configure the Gemini API
-try:
-    genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
-    model = genai.GenerativeModel('gemini-2.5-flash')
-    print("Gemini API configured successfully.")
-except Exception as e:
-    print(f"Error configuring Gemini API: {e}")
-    model = None
+if app.jinja_loader and hasattr(app.jinja_loader, 'searchpath'):
+    app.jinja_loader.searchpath.append(os.path.join(os.path.dirname(__file__), 'templates'))  # type: ignore
 
 # --- Data Fetching ---
 
@@ -366,16 +356,16 @@ Output Structure:
         last_message = next((msg["content"] for msg in reversed(groupchat.messages) if msg["name"] == "Compiler"), None)
         
         if last_message:
-             # Just in case the agent outputs markdown code blocks anyway
-             if last_message.startswith("```html"):
-                 last_message = last_message[7:]
-             if last_message.startswith("```"):
-                 last_message = last_message[3:]
-             if last_message.endswith("```"):
-                 last_message = last_message[:-3]
-             return last_message.strip()
+            # Just in case the agent outputs markdown code blocks anyway
+            if last_message.startswith("```html"):
+                last_message = last_message[7:]
+            if last_message.startswith("```"):
+                last_message = last_message[3:]
+            if last_message.endswith("```"):
+                last_message = last_message[:-3]
+            return last_message.strip()
         else:
-             return _generate_fallback_summary(metars, pireps, notams, "Failed to compile summary from agents.")
+            return _generate_fallback_summary(metars, pireps, notams, "Failed to compile summary from agents.")
              
     except Exception as e:
         print(f"Error generating content with AutoGen Gemini: {e}")

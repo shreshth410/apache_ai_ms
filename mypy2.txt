@@ -1,0 +1,9 @@
+﻿d:\codes\apacheai-flight-brief\get_weather.py:2: error: Library stubs not installed for "requests"  [import-untyped]
+d:\codes\apacheai-flight-brief\get_weather.py:2: note: Hint: "python3 -m pip install types-requests"
+d:\codes\apacheai-flight-brief\get_weather.py:2: note: (or run "mypy --install-types" to install all missing stub packages)
+d:\codes\apacheai-flight-brief\get_weather.py:2: note: See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports
+d:\codes\apacheai-flight-brief\get_weather.py:3: error: Skipping analyzing "autogen": module is installed, but missing library stubs or py.typed marker  [import-untyped]
+d:\codes\apacheai-flight-brief\get_weather.py:7: error: Skipping analyzing "pdfkit": module is installed, but missing library stubs or py.typed marker  [import-untyped]
+d:\codes\apacheai-flight-brief\get_weather.py:167: error: Item "BaseLoader" of "BaseLoader | None" has no attribute "searchpath"  [union-attr]
+d:\codes\apacheai-flight-brief\get_weather.py:167: error: Item "None" of "BaseLoader | None" has no attribute "searchpath"  [union-attr]
+Found 5 errors in 1 file (checked 1 source file)
